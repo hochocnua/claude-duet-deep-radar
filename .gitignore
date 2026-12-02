@@ -1,0 +1,6 @@
+.radar-cache/
+*.json
+*.log
+.env
+__pycache__/
+*.pyc
