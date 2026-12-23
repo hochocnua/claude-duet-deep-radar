@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-Claude Duet 24/7 Deep Worker (Google Colab AI Ultra & GitHub Actions)
-- Zero-login, ban-safe parallel HTTP sweeping across ArcticShift Reddit (6 subs + megathreads),
-  Yahoo! Japan Realtime X/Twitter (all 8 queries + deep t.co unshortening),
-  Telegram Web (t.me/s), Skool, dev-null.sh, and HN Algolia.
-- Optional Gemini API smart DM-lead scoring (genuine fresh offer vs beggar/expired).
-- Atomic Google Drive / Actions cache backup + 23h Colab handoff via Cloud Radar /api/notify.
+Claude Guest Pass 7-Day Pro 24/7 Deep Worker v3.5 (Google Colab AI Ultra & GitHub Actions)
+- Strictly accepts https://claude.ai/referral/<token> and https://claude.ai/invite/<token>.
+- Hard blocks duet-invite, r/ClaudeDuet, reserved paths, and deal/coupon/resale spam.
+- Supports Official X API v2 (X_BEARER_TOKEN) with persistent since_id cache in .radar-cache/x_state.json.
+- Also sweeps Reddit OAuth / old.reddit.com / ArcticShift fallback, Yahoo! Realtime, HN Algolia, GitHub Issues.
 """
 
 from __future__ import annotations
@@ -39,8 +38,28 @@ UA = (
 )
 ICT_TZ = timezone(timedelta(hours=7))
 
-INVITE_RE = re.compile(
-    r"(?:https?://)?claude\.ai/duet-invite/([A-Za-z0-9_-]{10})(?:\?([A-Za-z0-9_=&-]+))?",
+RESERVED_TOKENS = {
+    "terms",
+    "help",
+    "faq",
+    "login",
+    "pricing",
+    "about",
+    "settings",
+    "redeem",
+    "privacy",
+    "legal",
+    "passes",
+    "duet",
+    "new",
+    "chat",
+}
+URL_TOKEN_RE = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
+GUEST_PASS_PATH_RE = re.compile(r"^/(referral|invite)/([A-Za-z0-9_-]{6,64})/?$", re.IGNORECASE)
+DEAL_OR_SPAM_RE = re.compile(
+    r"\b(coupon|promo\s*code|discount\s*code|deal\s*site|referral\s*farm|costgoat|planparrain|"
+    r"buy\s+claude|sell(?:ing)?\s+(?:claude|pass|invite|account)|for\s+\$\d|cheap\s+claude|"
+    r"dm\s+for\s+price|whatsapp|t\.me/|telegram\s+channel|affiliate|cashback|use\s+my\s+link\s+for\s+\$)\b",
     re.IGNORECASE,
 )
 TCO_RE = re.compile(r"https://t\.co/[A-Za-z0-9]+")
@@ -48,54 +67,37 @@ NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>'
 
 REJECT_OFFER_RE = re.compile(
     r"\b(anyone\s+(have|got|sitting)|does\s+anyone|can\s+i\s+get|could\s+anyone|"
-    r"looking\s+for|need\s+an?\s+invite|pls|please\s+send|spare\s+an?\s+(invite|guest)|"
-    r"dm\s+me\s+an?\s+invite|how\s+to\s+(share|send)|all\s+gone|stop\s+messaging)\b",
+    r"looking\s+for|need\s+a\b|pls|please\s+send|dm\s+me\s+a\b|"
+    r"how\s+to\s+(get|use|share)|all\s+gone|all\s+claimed|no\s+more\s+left|"
+    r"out\s+of\s+passes|already\s+claimed|expired)\b",
     re.IGNORECASE,
 )
 GENUINE_OFFER_RE = re.compile(
-    r"\b((i\s+(have|got|still\s+have)|i've\s+got|giving\s+away|happy\s+to\s+share)\s+"
-    r"([1-3]|three|two|a\s+couple|a\s+few|some|spare)?\s*(free\s+)?(claude\s+duet\s+)?(duet\s+)?invites?|"
-    r"(have|got)\s+[1-3]\s+(claude\s+)?(duet\s+)?invites?\s+(left|to\s+share|available|for\s+us))\b",
+    r"\b(?:(?:i\s+(?:have|got|still\s+have)|i['’]?ve\s+got|still\s+have|got|giving\s+away|"
+    r"happy\s+to\s+share|have\s+[1-3]|spare|extra|unused)\b[^.!?\n]{0,80}\b"
+    r"(?:guest\s+pass(?:es)?|claude\s+(?:pro|code)\s+(?:trial|pass(?:es)?|referral|invite)|"
+    r"7[- ]day\s+(?:pro\s+)?(?:trial|pass)|referral\s+link(?:s)?)|"
+    r"(?:i\s+(?:have|got|still\s+have)|i['’]?ve\s+got|giving\s+away|happy\s+to\s+share|spare|extra|unused)"
+    r"\b[^.!?\n]{0,80}/passes\b|"
+    r"(?:dm|pm|message|reply|comment)\b[^.!?\n]{0,60}\b(?:for|if\s+you\s+want|to\s+get)\b"
+    r"[^.!?\n]{0,50}(?:guest\s+pass(?:es)?|/passes|referral|invite))\b",
     re.IGNORECASE,
 )
 
 DEFAULT_WATCHLIST = {
-    "subreddits": ["ClaudeDuet", "Anthropic", "claude", "ClaudeAI", "ChatGPT", "singularity"],
-    "active_megathreads": [
-        {
-            "id": "1y8nkdk",
-            "url": "https://www.reddit.com/r/ClaudeDuet/comments/1y8nkdk/weekly_claude_duet_invite_thread_2/",
-        },
-        {
-            "id": "1xwgjez",
-            "url": "https://www.reddit.com/r/ClaudeDuet/comments/1xwgjez/weekly_claude_duet_invite_code_thread/",
-        },
-        {
-            "id": "1y6lx6k",
-            "url": "https://www.reddit.com/r/ClaudeDuet/comments/1y6lx6k/",
-        },
-    ],
+    "subreddits": ["ClaudeCode", "ClaudeAI", "Anthropic", "claude"],
+    "active_megathreads": [],
     "yahoo_realtime_queries": [
-        "Claude Duet 招待",
-        '"Claude Duet" invite',
+        '"claude.ai/referral/"',
+        '"claude.ai/invite/"',
+        '"Claude" "guest pass"',
     ],
-    "skool_urls": [
-        "https://www.skool.com/invisible-links-and-workflows",
-        "https://www.skool.com/chinese-maxxing-3324",
-        "https://www.skool.com/chinese-maxxing-3324/claude-duet",
-        "https://www.skool.com/invisible-links-and-workflows/free-7-day-trial-of-limited-access-claude-duet?p=d01659da",
-    ],
-    "telegram_web_channels": [
-        "https://t.me/s/Kiber_potok",
-        "https://t.me/s/linuxdo_tg",
-        "https://t.me/s/durovs_code",
-        "https://t.me/s/ClaudeDuet",
-        "https://t.me/s/claudecode_news",
-    ],
-    "dev_null_urls": ["https://dev-null.sh"],
+    "skool_urls": [],
+    "telegram_web_channels": [],
+    "dev_null_urls": [],
 }
 
-DEFAULT_REDDIT_UA = "web:duet-radar-deep:v2.0 (by /u/duet_radar_bot)"
+DEFAULT_REDDIT_UA = "web:guest-pass-radar-deep:v3.5 (by /u/duet_radar_bot)"
 _reddit_token_lock = threading.Lock()
 _reddit_token_cache: dict[str, Any] = {"token": "", "expires_at": 0.0}
 
@@ -123,24 +125,13 @@ def get_secret(name: str, default: str = "") -> str:
     return default
 
 
-def is_valid_duet_code(code: str) -> bool:
-    if not code or not re.fullmatch(r"[A-Za-z0-9_-]{10}", code):
-        return False
-    if code[9] not in ("A", "Q", "g", "w"):
-        return False
-    try:
-        raw = base64.urlsafe_b64decode(code + "==")
-        return len(raw) == 7
-    except Exception:
-        return False
-
-
-def extract_direct_invite_urls(text: str) -> list[dict[str, str]]:
-    if not text:
-        return []
-    cleaned = (
-        text.replace("&amp;", "&")
+def unescape_url_text(raw: str) -> str:
+    return (
+        str(raw or "")
+        .replace("&amp;", "&")
         .replace("\\/", "/")
+        .replace("\\_", "_")
+        .replace("\\-", "-")
         .replace("%2F", "/")
         .replace("%2f", "/")
         .replace("%3F", "?")
@@ -148,13 +139,56 @@ def extract_direct_invite_urls(text: str) -> list[dict[str, str]]:
         .replace("%3D", "=")
         .replace("%3d", "=")
     )
-    out = []
-    for m in INVITE_RE.finditer(cleaned):
-        code = m.group(1)
-        if not is_valid_duet_code(code):
+
+
+def has_deal_or_spam_signals(text: str) -> bool:
+    if not text:
+        return False
+    cleaned = str(text).replace("\\_", "_").replace("\\-", "-")
+    return bool(DEAL_OR_SPAM_RE.search(cleaned))
+
+
+def validate_guest_pass_url(raw_url: str) -> dict[str, Any]:
+    if not raw_url:
+        return {"valid": False, "reason": "EMPTY_URL"}
+    cleaned = re.sub(r"[.,!?;:)\s>\"'\]]+$", "", unescape_url_text(raw_url).strip())
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except Exception:
+        return {"valid": False, "reason": "INVALID_URL"}
+    if parsed.scheme.lower() != "https":
+        return {"valid": False, "reason": "INVALID_PROTOCOL"}
+    if (parsed.hostname or "").lower() != "claude.ai":
+        return {"valid": False, "reason": "INVALID_HOSTNAME"}
+    if re.match(r"^/duet-invite(/|$)", parsed.path, re.IGNORECASE):
+        return {"valid": False, "reason": "EXCLUDED_DUET_INVITE_NON_VN"}
+    m = GUEST_PASS_PATH_RE.match(parsed.path)
+    if not m:
+        return {"valid": False, "reason": "INVALID_PATH"}
+    link_type = m.group(1).lower()
+    code = m.group(2)
+    if code.lower() in RESERVED_TOKENS:
+        return {"valid": False, "reason": "RESERVED_TOKEN"}
+    return {
+        "valid": True,
+        "link_type": link_type,
+        "code": code,
+        "url": f"https://claude.ai/{link_type}/{code}",
+    }
+
+
+def extract_direct_invite_urls(text: str) -> list[dict[str, str]]:
+    if not text:
+        return []
+    cleaned = unescape_url_text(text)
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for m in URL_TOKEN_RE.finditer(cleaned):
+        res = validate_guest_pass_url(m.group(0))
+        if not res.get("valid") or res["code"] in seen:
             continue
-        qs = f"?{m.group(2)}" if m.group(2) else ""
-        out.append({"code": code, "url": f"https://claude.ai/duet-invite/{code}{qs}"})
+        seen.add(res["code"])
+        out.append({"code": res["code"], "link_type": res["link_type"], "url": res["url"]})
     return out
 
 
@@ -193,17 +227,31 @@ def extract_location_from_tco_html(html_text: str) -> str:
     return ""
 
 
-def is_genuine_offer_without_link(text: str) -> bool:
-    if not text or len(text) > 1200:
+def is_genuine_offer_without_link(text: str, assume_claude_context: bool = False) -> bool:
+    if not text or len(text) > 1500:
         return False
-    if re.search(r"duet-invite/[A-Za-z0-9_-]{10}", text, re.IGNORECASE):
+    cleaned = unescape_url_text(text)
+    if re.search(r"duet-invite|\bclaude\s+duet\b|\bduet\b", cleaned, re.IGNORECASE):
         return False
-    low = text.lower()
-    if "duet" not in low and "claude" not in low:
+    if extract_direct_invite_urls(cleaned):
         return False
-    if REJECT_OFFER_RE.search(text):
+    if has_deal_or_spam_signals(cleaned):
         return False
-    return bool(GENUINE_OFFER_RE.search(text))
+    if not assume_claude_context and not re.search(r"\b(claude|anthropic)\b|/passes\b", cleaned, re.IGNORECASE):
+        return False
+    if REJECT_OFFER_RE.search(cleaned):
+        return False
+    return bool(GENUINE_OFFER_RE.search(cleaned))
+
+
+def max_snowflake_id(a: str | None, b: str | None) -> str | None:
+    sa = str(a or "").strip()
+    sb = str(b or "").strip()
+    if not sa.isdigit():
+        return sb if sb.isdigit() else None
+    if not sb.isdigit():
+        return sa
+    return sb if int(sb) > int(sa) else sa
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
@@ -342,8 +390,8 @@ def score_dm_lead_with_gemini(
     )
     prompt = (
         "Assess whether this social post is a GENUINE, ACTIVE giveaway offering 1-3 "
-        "Claude Duet invite codes (score 8-10), vs someone begging/asking for an invite, "
-        "spam, or saying invites are already gone (score 1-4).\n"
+        "Claude Pro 7-day Guest Pass referral links (/passes) (score 8-10), vs someone begging/asking, "
+        "Claude Duet invites, coupon/resale spam, or already claimed (score 1-4).\n"
         f"Platform: {lead.get('platform')}\n"
         f"Author: {lead.get('author')}\n"
         f"Post: {lead.get('snippet', '')[:600]}\n\n"
@@ -398,15 +446,15 @@ def run_once(
     tco_dirty = False
     now_ms = time.time() * 1000.0
 
-    # Prepare all zero-login HTTP fetch tasks cleanly
-    subs = wl.get("subreddits") or DEFAULT_WATCHLIST["subreddits"]
-    megathreads = (wl.get("active_megathreads") or DEFAULT_WATCHLIST["active_megathreads"])[:4]
+    # Prepare all Guest Pass v3.5 fetch tasks cleanly (block r/ClaudeDuet & duet-invite)
+    raw_subs = wl.get("subreddits") or DEFAULT_WATCHLIST["subreddits"]
+    subs = [s for s in raw_subs if str(s or "").strip().lower() not in ("claudeduet", "chatgpt", "singularity")] or DEFAULT_WATCHLIST["subreddits"]
     yahoo_queries = wl.get("yahoo_realtime_queries") or DEFAULT_WATCHLIST["yahoo_realtime_queries"]
-    direct_pages = (
-        [("Telegram Web", u) for u in (wl.get("telegram_web_channels") or DEFAULT_WATCHLIST["telegram_web_channels"])]
-        + [("Skool", u) for u in (wl.get("skool_urls") or DEFAULT_WATCHLIST["skool_urls"])]
-        + [("dev-null.sh", u) for u in (wl.get("dev_null_urls") or DEFAULT_WATCHLIST["dev_null_urls"])]
-    )
+
+    x_bearer = get_secret("X_BEARER_TOKEN")
+    x_state_path = cache_dir / "x_state.json" if cache_dir else None
+    x_state: dict[str, Any] = load_json_safe(x_state_path, {}) if x_state_path else {}
+    x_state_dirty = False
 
     reddit_cid = get_secret("REDDIT_CLIENT_ID")
     reddit_csec = get_secret("REDDIT_CLIENT_SECRET")
@@ -418,48 +466,65 @@ def run_once(
     )
 
     tasks: list[tuple[str, str, Any]] = []
+    if x_bearer:
+        x_hdrs = {"Authorization": f"Bearer {x_bearer}", "Accept": "application/json"}
+        now_utc = datetime.now(timezone.utc)
+        start_direct = (now_utc - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        start_dm = (now_utc - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        q_direct = '("claude.ai/referral/" OR "claude.ai/invite/" OR url:"claude.ai/referral" OR url:"claude.ai/invite") -duet-invite -"Claude Duet" -coupon -promo -deal -sell -buy -is:retweet'
+        q_dm = '(("Claude" OR "Claude Code" OR "Claude Pro") ("guest pass" OR "/passes" OR "7-day trial" OR "free week of Pro") ("DM me" OR "spare" OR "giving away" OR "3 passes" OR "passes left" OR "happy to share")) -duet -"Claude Duet" -sell -buy -coupon -is:retweet'
+        direct_since = x_state.get("direct_since_id")
+        dm_since = x_state.get("dm_since_id")
+        u_direct = (
+            f"https://api.x.com/2/tweets/search/recent?query={urllib.parse.quote(q_direct)}"
+            "&max_results=20&tweet.fields=created_at,entities,author_id&expansions=author_id&user.fields=username"
+            + (f"&since_id={urllib.parse.quote(str(direct_since))}" if direct_since else f"&start_time={urllib.parse.quote(start_direct)}")
+        )
+        u_dm = (
+            f"https://api.x.com/2/tweets/search/recent?query={urllib.parse.quote(q_dm)}"
+            "&max_results=20&tweet.fields=created_at,entities,author_id&expansions=author_id&user.fields=username"
+            + (f"&since_id={urllib.parse.quote(str(dm_since))}" if dm_since else f"&start_time={urllib.parse.quote(start_dm)}")
+        )
+        tasks.append(("x_v2", u_direct, {"headers": x_hdrs, "variant": "direct"}))
+        tasks.append(("x_v2", u_dm, {"headers": x_hdrs, "variant": "dm_leads"}))
+
     if reddit_token:
         oauth_hdrs = {"Authorization": f"bearer {reddit_token}", "User-Agent": reddit_ua}
         for ro_url in (
-            "https://oauth.reddit.com/r/ClaudeDuet/comments?limit=30&raw_json=1",
-            "https://oauth.reddit.com/r/ClaudeDuet/new?limit=15&raw_json=1",
-            "https://oauth.reddit.com/search?q=%22duet-invite%22&sort=new&t=day&limit=25&raw_json=1",
+            "https://oauth.reddit.com/r/ClaudeCode+ClaudeAI+Anthropic/search?q=(claude.ai%2Freferral+OR+claude.ai%2Finvite+OR+%22guest+pass%22+OR+%22%2Fpasses%22)&sort=new&t=day&restrict_sr=1&limit=25&raw_json=1",
+            "https://oauth.reddit.com/r/ClaudeCode/new?limit=20&raw_json=1",
+            "https://oauth.reddit.com/r/ClaudeCode/comments?limit=30&raw_json=1",
         ):
             tasks.append(("reddit_oauth", ro_url, {"headers": oauth_hdrs}))
 
     for sub in subs:
-        for kind, limit in (("comments", 40), ("posts", 20)):
+        tasks.append(("old_reddit", f"https://old.reddit.com/r/{urllib.parse.quote(sub)}/new.json?limit=15", {"sub": sub}))
+        tasks.append(("old_reddit", f"https://old.reddit.com/r/{urllib.parse.quote(sub)}/comments.json?limit=25", {"sub": sub}))
+        for kind, limit in (("comments", 25), ("posts", 15)):
             u = (
                 f"https://arctic-shift.photon-reddit.com/api/{kind}/search"
                 f"?subreddit={urllib.parse.quote(sub)}&limit={limit}&sort=desc"
             )
             tasks.append(("arctic_sub", u, {"sub": sub, "kind": kind}))
-    for mt in megathreads:
-        mt_id = mt.get("id")
-        if not mt_id:
-            continue
-        u = (
-            "https://arctic-shift.photon-reddit.com/api/comments/search"
-            f"?link_id={urllib.parse.quote(mt_id)}&limit=60&sort=desc"
-        )
-        tasks.append(("arctic_mt", u, {"mt_id": mt_id, "mt_url": mt.get("url", "")}))
     for q in yahoo_queries:
         u = f"https://search.yahoo.co.jp/realtime/search?p={urllib.parse.quote(q)}&ei=UTF-8"
         tasks.append(("yahoo", u, {"query": q}))
-    for plat, page_url in direct_pages:
-        tasks.append(("direct", page_url, {"platform": plat, "page_url": page_url}))
     for hn_u in (
-        "https://hn.algolia.com/api/v1/search_by_date?query=%22duet-invite%22&hitsPerPage=10",
-        "https://hn.algolia.com/api/v1/search_by_date?query=%22Claude%20Duet%22%20invite&hitsPerPage=10",
+        "https://hn.algolia.com/api/v1/search_by_date?query=%22claude.ai/referral%22&hitsPerPage=10",
+        "https://hn.algolia.com/api/v1/search_by_date?query=%22claude.ai/invite%22&hitsPerPage=10",
     ):
         tasks.append(("hn", hn_u, {}))
-    tasks.append(
-        (
-            "github_issues",
-            "https://api.github.com/search/issues?q=%22duet-invite%22&sort=created&order=desc&per_page=10",
-            {"headers": {"User-Agent": "duet-radar-deep/2.0", "Accept": "application/vnd.github+json"}},
+    for gh_u in (
+        "https://api.github.com/search/issues?q=%22claude.ai/referral%22&sort=created&order=desc&per_page=10",
+        "https://api.github.com/search/issues?q=%22claude.ai/invite%22&sort=created&order=desc&per_page=10",
+    ):
+        tasks.append(
+            (
+                "github_issues",
+                gh_u,
+                {"headers": {"User-Agent": "guest-pass-radar-deep/3.5", "Accept": "application/vnd.github+json"}},
+            )
         )
-    )
 
     def _do_fetch(task: tuple[str, str, Any]):
         kind_tag, url, meta_info = task
@@ -481,14 +546,69 @@ def run_once(
         if code != 200 or not txt:
             continue
 
-        if kind_tag == "reddit_oauth":
+        if kind_tag == "x_v2":
+            variant = meta_info.get("variant", "direct")
+            try:
+                j = json.loads(txt)
+            except Exception:
+                continue
+            newest_id = (j.get("meta") or {}).get("newest_id")
+            if newest_id:
+                skey = "direct_since_id" if variant == "direct" else "dm_since_id"
+                merged_id = max_snowflake_id(x_state.get(skey), newest_id)
+                if merged_id and merged_id != x_state.get(skey):
+                    x_state[skey] = merged_id
+                    x_state_dirty = True
+            user_map = {u.get("id"): u.get("username") for u in ((j.get("includes") or {}).get("users") or [])}
+            for t in j.get("data") or []:
+                uname = user_map.get(t.get("author_id"))
+                handle = f"@{uname}" if uname else "X-User"
+                tweet_url = f"https://x.com/{uname}/status/{t['id']}" if uname and t.get("id") else "https://x.com"
+                created_iso = str(t.get("created_at") or now_ict_iso())
+                raw_text = str(t.get("text") or "")
+                for uobj in ((t.get("entities") or {}).get("urls") or []):
+                    expanded = str(uobj.get("expanded_url") or uobj.get("unwound_url") or "")
+                    uhits = extract_direct_invite_urls(expanded)
+                    for hit in uhits:
+                        candidates.append({
+                            **hit,
+                            "sender": handle,
+                            "platform": "X Live API v2 (GH)",
+                            "source_url": tweet_url,
+                            "first_seen": created_iso,
+                            "raw_text": f"{raw_text}\n{expanded}",
+                        })
+                    raw_u = str(uobj.get("url") or "")
+                    if not uhits and raw_u.startswith("https://t.co/"):
+                        pending_tco.append({"tco_url": raw_u, "author": handle, "tweet_url": tweet_url, "first_seen": created_iso, "raw_text": raw_text})
+                for hit in extract_direct_invite_urls(raw_text):
+                    candidates.append({
+                        **hit,
+                        "sender": handle,
+                        "platform": "X Live API v2 (GH)",
+                        "source_url": tweet_url,
+                        "first_seen": created_iso,
+                        "raw_text": raw_text,
+                    })
+                if is_genuine_offer_without_link(raw_text):
+                    offer_leads.append({
+                        "platform": "X",
+                        "author": handle,
+                        "snippet": raw_text,
+                        "url": tweet_url,
+                        "created_at": created_iso,
+                    })
+
+        elif kind_tag in ("reddit_oauth", "old_reddit"):
             try:
                 children = (json.loads(txt).get("data") or {}).get("children") or []
             except Exception:
                 continue
             for child in children:
                 d = (child or {}).get("data") or {}
-                sub = str(d.get("subreddit") or "ClaudeDuet")
+                sub = str(d.get("subreddit") or meta_info.get("sub") or "ClaudeCode")
+                if sub.lower() == "claudeduet":
+                    continue
                 author = str(d.get("author") or "unknown")
                 permalink = (
                     f"https://www.reddit.com{d['permalink']}"
@@ -498,18 +618,20 @@ def run_once(
                 cu = d.get("created_utc")
                 created_iso = datetime.fromtimestamp(cu, tz=timezone.utc).isoformat() if cu else now_ict_iso()
                 body = d["body"] if "body" in d and d["body"] is not None else f"{d.get('title','')}\n{d.get('selftext','')}"
+                plat_label = f"Reddit OAuth r/{sub}" if kind_tag == "reddit_oauth" else f"Reddit old r/{sub}"
                 for hit in extract_direct_invite_urls(body):
                     candidates.append({
                         **hit,
                         "sender": f"u/{author}",
-                        "platform": f"Reddit OAuth r/{sub}",
+                        "platform": plat_label,
                         "source_url": permalink,
                         "first_seen": created_iso,
+                        "raw_text": body,
                     })
                 age_hours = (now_ms - cu * 1000.0) / 3600000.0 if cu else 99.0
-                if age_hours <= 3.0 and is_genuine_offer_without_link(body):
+                if age_hours <= 3.0 and is_genuine_offer_without_link(body, assume_claude_context=True):
                     offer_leads.append({
-                        "platform": f"Reddit OAuth r/{sub}",
+                        "platform": f"Reddit r/{sub}",
                         "author": f"u/{author}",
                         "snippet": body,
                         "url": permalink,
@@ -624,7 +746,7 @@ def run_once(
                         and t_u.startswith("https://t.co/")
                         and (
                             not expanded
-                            or re.search(r"duet-invite|claude\.ai|bit\.ly|tinyurl|t\.co", expanded, re.IGNORECASE)
+                            or re.search(r"claude\.ai/(referral|invite)|bit\.ly|tinyurl|t\.co", expanded, re.IGNORECASE)
                         )
                     ):
                         pending_tco.append({
@@ -684,7 +806,7 @@ def run_once(
             try:
                 for item in json.loads(txt).get("items") or []:
                     blob = f"{item.get('title') or ''}\n{item.get('body') or ''}"
-                    src = str(item.get("html_url") or "https://github.com/search?q=duet-invite")
+                    src = str(item.get("html_url") or "https://github.com/search?q=claude.ai%2Freferral")
                     user_login = ((item.get("user") or {}).get("login")) or ""
                     sender = f"gh/{user_login}" if user_login else "GitHub"
                     for hit in extract_direct_invite_urls(blob):
@@ -738,14 +860,18 @@ def run_once(
                 "first_seen": item["first_seen"],
             })
 
-    # Deduplicate NEW codes & push to Cloudflare /api/sync with alert_new=True
+    # Deduplicate NEW codes, filter deal/resale spam & push to Cloudflare /api/sync with alert_new=True
     new_links_payload: dict[str, Any] = {}
     for c in candidates:
         code = c["code"]
         if code in known_links or code in new_links_payload:
             continue
+        if has_deal_or_spam_signals(c.get("raw_text", "")):
+            continue
         new_links_payload[code] = {
             "url": c["url"],
+            "link_type": c.get("link_type", "referral"),
+            "trust_tier": "TIER3_PUBLIC",
             "sender": c["sender"],
             "source_platform": c["platform"],
             "source_url": c["source_url"],
@@ -753,7 +879,7 @@ def run_once(
             "first_seen": c["first_seen"],
             "caught_at": now_ict_iso(),
             "last_checked": None,
-            "notes": "Discovered by Deep Cloud Worker",
+            "notes": "Discovered by Guest Pass Deep Worker v3.5",
         }
 
     # Smart DM-Lead Scoring + Notification
@@ -817,6 +943,8 @@ def run_once(
             existing_scored = load_json_safe(scored_path, [])
             merged_scored = (vetted_leads + existing_scored)[:100]
             atomic_write_json(scored_path, merged_scored)
+        if x_state_dirty and x_state_path:
+            atomic_write_json(x_state_path, x_state)
         if tco_dirty:
             tco_keys = list(tco_cache.keys())
             if len(tco_keys) > 1500:
