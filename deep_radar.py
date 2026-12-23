@@ -498,8 +498,6 @@ def run_once(
             tasks.append(("reddit_oauth", ro_url, {"headers": oauth_hdrs}))
 
     for sub in subs:
-        tasks.append(("old_reddit", f"https://old.reddit.com/r/{urllib.parse.quote(sub)}/new.json?limit=15", {"sub": sub}))
-        tasks.append(("old_reddit", f"https://old.reddit.com/r/{urllib.parse.quote(sub)}/comments.json?limit=25", {"sub": sub}))
         for kind, limit in (("comments", 25), ("posts", 15)):
             u = (
                 f"https://arctic-shift.photon-reddit.com/api/{kind}/search"
@@ -868,6 +866,17 @@ def run_once(
             continue
         if has_deal_or_spam_signals(c.get("raw_text", "")):
             continue
+        is_historical = False
+        fs_raw = str(c.get("first_seen") or "").strip()
+        if fs_raw:
+            try:
+                fs_dt = datetime.fromisoformat(fs_raw.replace("Z", "+00:00"))
+                if fs_dt.tzinfo is None:
+                    fs_dt = fs_dt.replace(tzinfo=timezone.utc)
+                is_historical = (datetime.now(timezone.utc) - fs_dt).total_seconds() > 24 * 3600
+            except Exception:
+                pass
+        now_s = now_ict_iso()
         new_links_payload[code] = {
             "url": c["url"],
             "link_type": c.get("link_type", "referral"),
@@ -875,11 +884,12 @@ def run_once(
             "sender": c["sender"],
             "source_platform": c["platform"],
             "source_url": c["source_url"],
-            "status": "UNVERIFIED_NEEDS_FREE_LOGIN",
-            "first_seen": c["first_seen"],
-            "caught_at": now_ict_iso(),
-            "last_checked": None,
-            "notes": "Discovered by Guest Pass Deep Worker v3.5",
+            "status": "EXHAUSTED" if is_historical else "UNVERIFIED_NEEDS_FREE_LOGIN",
+            "first_seen": fs_raw or now_s,
+            "caught_at": now_s,
+            "last_checked": now_s if is_historical else None,
+            "alert_suppressed": True if is_historical else False,
+            "notes": "STALE_HISTORICAL_OVER_24H" if is_historical else "Discovered by Guest Pass Deep Worker v3.5",
         }
 
     # Smart DM-Lead Scoring + Notification
