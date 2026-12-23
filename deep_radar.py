@@ -72,11 +72,19 @@ REJECT_OFFER_RE = re.compile(
     r"out\s+of\s+passes|already\s+claimed|expired)\b",
     re.IGNORECASE,
 )
+HOLIDAY_SURGE_END_UTC = datetime(2027, 1, 4, 1, 0, 0, tzinfo=timezone.utc)  # 2027-01-04 08:00 ICT
+
+
+def is_holiday_surge_active() -> bool:
+    return datetime.now(timezone.utc) < HOLIDAY_SURGE_END_UTC
+
+
 GENUINE_OFFER_RE = re.compile(
     r"\b(?:(?:i\s+(?:have|got|still\s+have)|i['’]?ve\s+got|still\s+have|got|giving\s+away|"
     r"happy\s+to\s+share|have\s+[1-3]|spare|extra|unused)\b[^.!?\n]{0,80}\b"
-    r"(?:guest\s+pass(?:es)?|claude\s+(?:pro|code)\s+(?:trial|pass(?:es)?|referral|invite)|"
+    r"(?:(?:extra|holiday)\s+)?(?:guest\s+pass(?:es)?|claude\s+(?:pro|code)\s+(?:trial|pass(?:es)?|referral|invite)|"
     r"7[- ]day\s+(?:pro\s+)?(?:trial|pass)|referral\s+link(?:s)?)|"
+    r"(?:christmas|holiday)\s+gift\b[^.!?\n]{0,60}\b(?:claude|pro|pass(?:es)?|trial|referral|invite)|"
     r"(?:i\s+(?:have|got|still\s+have)|i['’]?ve\s+got|giving\s+away|happy\s+to\s+share|spare|extra|unused)"
     r"\b[^.!?\n]{0,80}/passes\b|"
     r"(?:dm|pm|message|reply|comment)\b[^.!?\n]{0,60}\b(?:for|if\s+you\s+want|to\s+get)\b"
@@ -449,7 +457,9 @@ def run_once(
     # Prepare all Guest Pass v3.5 fetch tasks cleanly (block r/ClaudeDuet & duet-invite)
     raw_subs = wl.get("subreddits") or DEFAULT_WATCHLIST["subreddits"]
     subs = [s for s in raw_subs if str(s or "").strip().lower() not in ("claudeduet", "chatgpt", "singularity")] or DEFAULT_WATCHLIST["subreddits"]
-    yahoo_queries = wl.get("yahoo_realtime_queries") or DEFAULT_WATCHLIST["yahoo_realtime_queries"]
+    yahoo_queries = list(wl.get("yahoo_realtime_queries") or DEFAULT_WATCHLIST["yahoo_realtime_queries"])
+    if is_holiday_surge_active() and '"Claude" "extra guest pass"' not in yahoo_queries:
+        yahoo_queries.append('"Claude" "extra guest pass"')
 
     x_bearer = get_secret("X_BEARER_TOKEN")
     x_state_path = cache_dir / "x_state.json" if cache_dir else None
@@ -472,7 +482,7 @@ def run_once(
         start_direct = (now_utc - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         start_dm = (now_utc - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
         q_direct = '("claude.ai/referral/" OR "claude.ai/invite/" OR url:"claude.ai/referral" OR url:"claude.ai/invite") -duet-invite -"Claude Duet" -coupon -promo -deal -sell -buy -is:retweet'
-        q_dm = '(("Claude" OR "Claude Code" OR "Claude Pro") ("guest pass" OR "/passes" OR "7-day trial" OR "free week of Pro") ("DM me" OR "spare" OR "giving away" OR "3 passes" OR "passes left" OR "happy to share")) -duet -"Claude Duet" -sell -buy -coupon -is:retweet'
+        q_dm = '(("Claude" OR "Claude Code" OR "Claude Pro") ("guest pass" OR "extra guest pass" OR "holiday" OR "/passes" OR "7-day trial" OR "free week of Pro") ("DM me" OR "spare" OR "giving away" OR "3 passes" OR "passes left" OR "happy to share")) -duet -"Claude Duet" -sell -buy -coupon -is:retweet'
         direct_since = x_state.get("direct_since_id")
         dm_since = x_state.get("dm_since_id")
         u_direct = (
