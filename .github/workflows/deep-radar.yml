@@ -1,4 +1,4 @@
-name: Claude Duet Deep Radar 24/7
+name: Claude Guest Pass Deep Radar 24/7
 
 on:
   schedule:
@@ -42,7 +42,9 @@ jobs:
         env:
           CLOUD_RADAR_URL: ${{ secrets.CLOUD_RADAR_URL }}
           SYNC_API_SECRET: ${{ secrets.SYNC_API_SECRET }}
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          REDDIT_USER_AGENT: ${{ secrets.REDDIT_USER_AGENT }}
         run: python -u deep_radar.py --once --cache-dir .radar-cache --no-ledger-backup
